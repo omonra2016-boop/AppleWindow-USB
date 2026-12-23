@@ -155,6 +155,7 @@ internal static class ShellPhoneAccess
         var seen = new List<string>();
         var candidates = new List<string>();
         var errors = new List<string>();
+        var listing = new List<string>();
         int foldersVisited = 0;
         int entriesSeen = 0;
         var shellType = Type.GetTypeFromProgID("Shell.Application")
@@ -177,7 +178,7 @@ internal static class ShellPhoneAccess
                 candidates.Add(name);
                 try {
                     dynamic deviceFolder = device.GetFolder;
-                    FindDcimRecursive(deviceFolder, name, 0, found, errors, ref foldersVisited, ref entriesSeen);
+                    FindDcimRecursive(deviceFolder, name, 0, found, errors, listing, ref foldersVisited, ref entriesSeen);
                 } catch (Exception ex) {
                     errors.Add(FormatError(name, ex));
                 }
@@ -188,7 +189,8 @@ internal static class ShellPhoneAccess
                 : candidates.Count > 0
                     ? "Устройство обнаружено (" + string.Join(", ", candidates) + "), но DCIM не найдена. " +
                       $"Проверено папок: {foldersVisited}, элементов: {entriesSeen}. " +
-                      (errors.Count == 0 ? "Ошибок чтения Windows не вернула." : string.Join(" | ", errors.Take(5)))
+                      (errors.Count == 0 ? "Ошибок чтения Windows не вернула." : string.Join(" | ", errors.Take(5))) +
+                      " Содержимое: " + (listing.Count == 0 ? "(пусто)" : string.Join("; ", listing.Take(30)))
                     : "Windows Shell видит в «Этот компьютер»: " +
                       (seen.Count == 0 ? "ни одного устройства." : string.Join(", ", seen.Take(12))) +
                       (seen.Count > 12 ? "…" : "") +
@@ -199,7 +201,7 @@ internal static class ShellPhoneAccess
     }
 
     private static void FindDcimRecursive(dynamic folder, string path, int depth, List<PhoneFolder> found,
-        List<string> errors, ref int foldersVisited, ref int entriesSeen)
+        List<string> errors, List<string> listing, ref int foldersVisited, ref int entriesSeen)
     {
         if (depth > 8) return;
         foldersVisited++;
@@ -224,7 +226,9 @@ internal static class ShellPhoneAccess
             }
 
             string name = SafeName(item);
-            if (!SafeIsFolder(item)) continue;
+            bool isFolder = SafeIsFolder(item);
+            listing.Add(path + " → " + (string.IsNullOrWhiteSpace(name) ? "(без имени)" : name) + (isFolder ? " [папка]" : " [файл]"));
+            if (!isFolder) continue;
             if (name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) {
                 try { found.Add(new PhoneFolder(item.GetFolder, path + "\\\\" + name)); }
                 catch (Exception ex) { errors.Add(FormatError(path + "\\\\" + name, ex)); }
@@ -234,7 +238,7 @@ internal static class ShellPhoneAccess
             try {
                 dynamic child = item.GetFolder;
                 FindDcimRecursive(child, path + "\\\\" + name, depth + 1, found,
-                    errors, ref foldersVisited, ref entriesSeen);
+                    errors, listing, ref foldersVisited, ref entriesSeen);
             } catch (Exception ex) {
                 errors.Add(FormatError(path + "\\\\" + name, ex));
             }
