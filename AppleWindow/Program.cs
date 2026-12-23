@@ -82,7 +82,7 @@ internal sealed class MainForm : Form
             dcimFolders = await ShellPhoneAccess.RunStaAsync(ShellPhoneAccess.FindDcimFolders);
             status.Text = dcimFolders.Count > 0
                 ? $"Найдена папка DCIM. Источников: {dcimFolders.Count}. Можно копировать."
-                : "iPhone не найден или DCIM недоступна. Разблокируйте телефон, нажмите «Доверять этому компьютеру» и повторите поиск.";
+                : "iPhone не найден или DCIM недоступна. " + ShellPhoneAccess.LastScanDiagnostics;
         }
         catch (Exception ex) {
             status.Text = "Не удалось обратиться к iPhone: " + ex.Message;
@@ -147,26 +147,48 @@ internal static class ShellPhoneAccess
 
     private const int ThisPc = 17;
 
+    public static string LastScanDiagnostics { get; private set; } = "";
+
     public static List<PhoneFolder> FindDcimFolders()
     {
         var found = new List<PhoneFolder>();
+        var seen = new List<string>();
+        var candidates = new List<string>();
+        var errors = new List<string>();
         var shellType = Type.GetTypeFromProgID("Shell.Application")
             ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
         dynamic shell = Activator.CreateInstance(shellType)!;
         try {
             dynamic root = shell.NameSpace(ThisPc);
-            if (root is null) return found;
+            if (root is null) {
+                LastScanDiagnostics = "Windows Shell не открыл раздел «Этот компьютер».";
+                return found;
+            }
 
             foreach (var device in Enumerate(root.Items())) {
                 string name = SafeName(device);
+                seen.Add(string.IsNullOrWhiteSpace(name) ? "(без имени)" : name);
                 if (!SafeIsFolder(device)) continue;
                 if (!name.Contains("iPhone", StringComparison.OrdinalIgnoreCase) &&
                     !name.Contains("Apple", StringComparison.OrdinalIgnoreCase)) continue;
+
+                candidates.Add(name);
                 try {
                     dynamic deviceFolder = device.GetFolder;
                     FindDcimRecursive(deviceFolder, name, 0, found);
-                } catch { }
+                } catch (Exception ex) {
+                    errors.Add(name + ": " + ex.Message);
+                }
             }
+
+            LastScanDiagnostics = found.Count > 0
+                ? "Найдены папки DCIM: " + found.Count
+                : candidates.Count > 0
+                    ? "Устройство обнаружено (" + string.Join(", ", candidates) + "), но DCIM не открылась. " + string.Join(" | ", errors)
+                    : "Windows Shell видит в «Этот компьютер»: " +
+                      (seen.Count == 0 ? "ни одного устройства." : string.Join(", ", seen.Take(12))) +
+                      (seen.Count > 12 ? "…" : "") +
+                      ". Если iPhone здесь нет, проверим службу Apple Mobile Device и USB-подключение.";
             return found;
         }
         finally { Release(shell); }
