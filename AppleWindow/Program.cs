@@ -79,7 +79,7 @@ internal sealed class MainForm : Form
         status.Text = "Ищу iPhone и папку DCIM…";
         dcimFolders.Clear();
         try {
-            dcimFolders = await Task.Run(() => ShellPhoneAccess.FindDcimFolders());
+            dcimFolders = await ShellPhoneAccess.RunStaAsync(ShellPhoneAccess.FindDcimFolders);
             status.Text = dcimFolders.Count > 0
                 ? $"Найдена папка DCIM. Источников: {dcimFolders.Count}. Можно копировать."
                 : "iPhone не найден или DCIM недоступна. Разблокируйте телефон, нажмите «Доверять этому компьютеру» и повторите поиск.";
@@ -108,7 +108,7 @@ internal sealed class MainForm : Form
             if (!p.Indeterminate) progress.Value = Math.Clamp(p.Percent, 0, 100);
         });
         try {
-            var result = await Task.Run(() => ShellPhoneAccess.CopyDcim(dcimFolders, destination, reporter));
+            var result = await ShellPhoneAccess.RunStaAsync(() => ShellPhoneAccess.CopyDcim(dcimFolders, destination, reporter));
             progress.Style = ProgressBarStyle.Blocks;
             progress.Value = 100;
             status.Text = $"Готово. Скопировано файлов: {result.Copied}, пропущено: {result.Skipped}.";
@@ -130,6 +130,21 @@ internal sealed record CopyResult(int Copied, int Skipped);
 
 internal static class ShellPhoneAccess
 {
+    public static Task<T> RunStaAsync<T>(Func<T> action)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { completion.SetResult(action()); }
+            catch (Exception ex) { completion.SetException(ex); }
+        });
+        thread.IsBackground = true;
+        thread.Name = "AppleWindow Shell STA";
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completion.Task;
+    }
+
     private const int ThisPc = 17;
 
     public static List<PhoneFolder> FindDcimFolders()
