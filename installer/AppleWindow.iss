@@ -1,5 +1,5 @@
 #define AppName "AppleWindow"
-#define AppVersion "0.1.1"
+#define AppVersion "0.1.2"
 #define AppPublisher "AppleWindow"
 
 [Setup]
@@ -10,7 +10,7 @@ AppPublisher={#AppPublisher}
 DefaultDirName={autopf}\AppleWindow
 DefaultGroupName=AppleWindow
 OutputDir=..\dist
-OutputBaseFilename=AppleWindow-Setup-0.1.1
+OutputBaseFilename=AppleWindow-Setup-0.1.2
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
