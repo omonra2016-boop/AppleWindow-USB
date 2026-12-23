@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -130,18 +131,30 @@ internal sealed record CopyResult(int Copied, int Skipped);
 
 internal static class ShellPhoneAccess
 {
-    public static Task<T> RunStaAsync<T>(Func<T> action)
+    private static readonly BlockingCollection<Action> Queue = new();
+    private static readonly Thread Worker = StartWorker();
+
+    private static Thread StartWorker()
     {
-        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
-            try { completion.SetResult(action()); }
-            catch (Exception ex) { completion.SetException(ex); }
+            foreach (var work in Queue.GetConsumingEnumerable()) work();
         });
         thread.IsBackground = true;
         thread.Name = "AppleWindow Shell STA";
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+        return thread;
+    }
+
+    public static Task<T> RunStaAsync<T>(Func<T> action)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Queue.Add(() =>
+        {
+            try { completion.SetResult(action()); }
+            catch (Exception ex) { completion.SetException(ex); }
+        });
         return completion.Task;
     }
 
@@ -275,14 +288,14 @@ internal static class ShellPhoneAccess
                 Directory.CreateDirectory(targetRoot);
                 dynamic targetFolder = shell.NameSpace(targetRoot);
                 if (targetFolder is null) throw new IOException("Не удалось открыть папку назначения.");
-                CopyFolder(source.ShellFolder, targetFolder, targetRoot, ref copied, ref skipped, progress);
+                CopyFolder(shell, source.ShellFolder, targetFolder, targetRoot, ref copied, ref skipped, progress);
             }
             return new CopyResult(copied, skipped);
         }
         finally { Release(shell); }
     }
 
-    private static void CopyFolder(dynamic sourceFolder, dynamic targetFolder, string targetPath,
+    private static void CopyFolder(dynamic shell, dynamic sourceFolder, dynamic targetFolder, string targetPath,
         ref int copied, ref int skipped, IProgress<CopyProgress> progress)
     {
         foreach (var item in Enumerate(sourceFolder.Items())) {
@@ -291,12 +304,13 @@ internal static class ShellPhoneAccess
             if (SafeIsFolder(item)) {
                 string childPath = Path.Combine(targetPath, name);
                 Directory.CreateDirectory(childPath);
-                dynamic? childTarget = GetShellNamespace(childPath);
+                dynamic? childTarget = shell.NameSpace(childPath);
                 if (childTarget is null) { skipped++; continue; }
                 try {
                     dynamic childSource = item.GetFolder;
-                    CopyFolder(childSource, childTarget, childPath, ref copied, ref skipped, progress);
+                    CopyFolder(shell, childSource, childTarget, childPath, ref copied, ref skipped, progress);
                 } catch { skipped++; }
+                finally { Release(childTarget); }
                 continue;
             }
 
@@ -315,15 +329,6 @@ internal static class ShellPhoneAccess
                 }
             } catch { skipped++; }
         }
-    }
-
-    private static object? GetShellNamespace(string path)
-    {
-        var type = Type.GetTypeFromProgID("Shell.Application");
-        if (type is null) return null;
-        dynamic shell = Activator.CreateInstance(type)!;
-        try { return shell.NameSpace(path); }
-        finally { Release(shell); }
     }
 
     private static bool WaitForCopy(string path, long expected, TimeSpan timeout)
