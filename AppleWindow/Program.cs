@@ -179,7 +179,7 @@ internal static class ShellPhoneAccess
                 candidates.Add(name);
                 try {
                     dynamic deviceFolder = device.GetFolder;
-                    FindDcimRecursive(deviceFolder, name, 0, found, storageFallback, storageFallback, errors, listing, ref foldersVisited, ref entriesSeen);
+                    FindDcimRecursive(deviceFolder, name, 0, found, storageFallback, errors, listing, ref foldersVisited, ref entriesSeen);
                 } catch (Exception ex) {
                     errors.Add(FormatError(name, ex));
                 }
@@ -247,7 +247,7 @@ internal static class ShellPhoneAccess
             try {
                 dynamic child = item.GetFolder;
                 FindDcimRecursive(child, path + "\\\\" + name, depth + 1, found,
-                    errors, listing, ref foldersVisited, ref entriesSeen);
+                    storageFallback, errors, listing, ref foldersVisited, ref entriesSeen);
             } catch (Exception ex) {
                 errors.Add(FormatError(path + "\\\\" + name, ex));
             }
