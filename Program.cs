@@ -1,0 +1,299 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace AppleWindow;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        Application.Run(new MainForm());
+    }
+}
+
+internal sealed class MainForm : Form
+{
+    private readonly Button scanButton = new() { Text = "Найти iPhone", AutoSize = true };
+    private readonly Button chooseButton = new() { Text = "Папка на компьютере…", AutoSize = true };
+    private readonly Button copyButton = new() { Text = "Скопировать фото и видео", AutoSize = true, Enabled = false };
+    private readonly Label status = new() { AutoSize = true, Text = "Подключите iPhone кабелем и разблокируйте его." };
+    private readonly Label destinationLabel = new() { AutoSize = true, Text = "Папка назначения: не выбрана" };
+    private readonly ProgressBar progress = new() { Width = 520, Height = 18 };
+    private string? destination;
+    private List<PhoneFolder> dcimFolders = new();
+
+    public MainForm()
+    {
+        Text = "AppleWindow";
+        Width = 760;
+        Height = 290;
+        MinimumSize = new Size(640, 250);
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 10);
+
+        var layout = new FlowLayoutPanel {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+            Padding = new Padding(22), WrapContents = false, AutoScroll = true
+        };
+        var title = new Label {
+            Text = "AppleWindow  |  перенос фото и видео с iPhone",
+            AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
+            Margin = new Padding(0, 0, 0, 18)
+        };
+        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
+        buttons.Controls.Add(scanButton);
+        buttons.Controls.Add(chooseButton);
+        buttons.Controls.Add(copyButton);
+        layout.Controls.Add(title);
+        layout.Controls.Add(buttons);
+        layout.Controls.Add(status);
+        layout.Controls.Add(destinationLabel);
+        layout.Controls.Add(progress);
+        Controls.Add(layout);
+
+        scanButton.Click += async (_, _) => await ScanAsync();
+        chooseButton.Click += (_, _) => ChooseDestination();
+        copyButton.Click += async (_, _) => await CopyAsync();
+    }
+
+    private void ChooseDestination()
+    {
+        using var dialog = new FolderBrowserDialog {
+            Description = "Выберите папку, куда сохранить фото и видео",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK) {
+            destination = dialog.SelectedPath;
+            destinationLabel.Text = $"Папка назначения: {destination}";
+            UpdateCopyButton();
+        }
+    }
+
+    private async Task ScanAsync()
+    {
+        scanButton.Enabled = false;
+        copyButton.Enabled = false;
+        status.Text = "Ищу iPhone и папку DCIM…";
+        dcimFolders.Clear();
+        try {
+            dcimFolders = await Task.Run(() => ShellPhoneAccess.FindDcimFolders());
+            status.Text = dcimFolders.Count > 0
+                ? $"Найдена папка DCIM. Источников: {dcimFolders.Count}. Можно копировать."
+                : "iPhone не найден или DCIM недоступна. Разблокируйте телефон, нажмите «Доверять этому компьютеру» и повторите поиск.";
+        }
+        catch (Exception ex) {
+            status.Text = "Не удалось обратиться к iPhone: " + ex.Message;
+        }
+        finally {
+            scanButton.Enabled = true;
+            UpdateCopyButton();
+        }
+    }
+
+    private void UpdateCopyButton() =>
+        copyButton.Enabled = dcimFolders.Count > 0 && !string.IsNullOrWhiteSpace(destination);
+
+    private async Task CopyAsync()
+    {
+        if (destination is null || dcimFolders.Count == 0) return;
+        scanButton.Enabled = chooseButton.Enabled = copyButton.Enabled = false;
+        progress.Value = 0;
+        status.Text = "Копирование началось. Не отключайте iPhone.";
+        var reporter = new Progress<CopyProgress>(p => {
+            status.Text = p.Message;
+            progress.Style = p.Indeterminate ? ProgressBarStyle.Marquee : ProgressBarStyle.Blocks;
+            if (!p.Indeterminate) progress.Value = Math.Clamp(p.Percent, 0, 100);
+        });
+        try {
+            var result = await Task.Run(() => ShellPhoneAccess.CopyDcim(dcimFolders, destination, reporter));
+            progress.Style = ProgressBarStyle.Blocks;
+            progress.Value = 100;
+            status.Text = $"Готово. Скопировано файлов: {result.Copied}, пропущено: {result.Skipped}.";
+        }
+        catch (Exception ex) {
+            progress.Style = ProgressBarStyle.Blocks;
+            status.Text = "Ошибка копирования: " + ex.Message;
+        }
+        finally {
+            scanButton.Enabled = chooseButton.Enabled = true;
+            UpdateCopyButton();
+        }
+    }
+}
+
+internal sealed record PhoneFolder(object ShellFolder, string Name);
+internal sealed record CopyProgress(string Message, int Percent, bool Indeterminate = false);
+internal sealed record CopyResult(int Copied, int Skipped);
+
+internal static class ShellPhoneAccess
+{
+    private const int ThisPc = 17;
+
+    public static List<PhoneFolder> FindDcimFolders()
+    {
+        var found = new List<PhoneFolder>();
+        var shellType = Type.GetTypeFromProgID("Shell.Application")
+            ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
+        dynamic shell = Activator.CreateInstance(shellType)!;
+        try {
+            dynamic root = shell.NameSpace(ThisPc);
+            if (root is null) return found;
+
+            foreach (var device in Enumerate(root.Items())) {
+                string name = SafeName(device);
+                if (!SafeIsFolder(device)) continue;
+                if (!name.Contains("iPhone", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Contains("Apple", StringComparison.OrdinalIgnoreCase)) continue;
+                try {
+                    dynamic deviceFolder = device.GetFolder;
+                    FindDcimRecursive(deviceFolder, name, 0, found);
+                } catch { }
+            }
+            return found;
+        }
+        finally { Release(shell); }
+    }
+
+    private static void FindDcimRecursive(dynamic folder, string path, int depth, List<PhoneFolder> found)
+    {
+        if (depth > 8) return;
+        foreach (var item in Enumerate(folder.Items())) {
+            if (!SafeIsFolder(item)) continue;
+            var name = SafeName(item);
+            if (name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) {
+                try { found.Add(new PhoneFolder(item.GetFolder, path + "\\" + name)); }
+                catch { }
+                continue;
+            }
+            try {
+                dynamic child = item.GetFolder;
+                FindDcimRecursive(child, path + "\\" + name, depth + 1, found);
+            } catch { }
+        }
+    }
+
+    public static CopyResult CopyDcim(List<PhoneFolder> sources, string destination, IProgress<CopyProgress> progress)
+    {
+        var shellType = Type.GetTypeFromProgID("Shell.Application")
+            ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
+        dynamic shell = Activator.CreateInstance(shellType)!;
+        int copied = 0, skipped = 0;
+        try {
+            foreach (var source in sources) {
+                string targetRoot = Path.Combine(destination, "DCIM");
+                Directory.CreateDirectory(targetRoot);
+                dynamic targetFolder = shell.NameSpace(targetRoot);
+                if (targetFolder is null) throw new IOException("Не удалось открыть папку назначения.");
+                CopyFolder(source.ShellFolder, targetFolder, targetRoot, ref copied, ref skipped, progress);
+            }
+            return new CopyResult(copied, skipped);
+        }
+        finally { Release(shell); }
+    }
+
+    private static void CopyFolder(dynamic sourceFolder, dynamic targetFolder, string targetPath,
+        ref int copied, ref int skipped, IProgress<CopyProgress> progress)
+    {
+        foreach (var item in Enumerate(sourceFolder.Items())) {
+            string name = Sanitize(SafeName(item));
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (SafeIsFolder(item)) {
+                string childPath = Path.Combine(targetPath, name);
+                Directory.CreateDirectory(childPath);
+                dynamic? childTarget = GetShellNamespace(childPath);
+                if (childTarget is null) { skipped++; continue; }
+                try {
+                    dynamic childSource = item.GetFolder;
+                    CopyFolder(childSource, childTarget, childPath, ref copied, ref skipped, progress);
+                } catch { skipped++; }
+                continue;
+            }
+
+            string filePath = Path.Combine(targetPath, name);
+            if (File.Exists(filePath)) { skipped++; continue; }
+
+            try {
+                long expected = SafeSize(item);
+                targetFolder.CopyHere(item, 20);
+                if (WaitForCopy(filePath, expected, TimeSpan.FromMinutes(8))) {
+                    copied++;
+                    progress.Report(new CopyProgress($"Скопировано: {copied}. Последний файл: {name}", 0, true));
+                } else {
+                    skipped++;
+                    progress.Report(new CopyProgress($"Не удалось дождаться файла: {name}", 0, true));
+                }
+            } catch { skipped++; }
+        }
+    }
+
+    private static object? GetShellNamespace(string path)
+    {
+        var type = Type.GetTypeFromProgID("Shell.Application");
+        if (type is null) return null;
+        dynamic shell = Activator.CreateInstance(type)!;
+        try { return shell.NameSpace(path); }
+        finally { Release(shell); }
+    }
+
+    private static bool WaitForCopy(string path, long expected, TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        long lastLength = -1;
+        int stable = 0;
+        while (timer.Elapsed < timeout) {
+            try {
+                if (File.Exists(path)) {
+                    long length = new FileInfo(path).Length;
+                    if (length == lastLength && (expected <= 0 || length >= expected)) stable++;
+                    else stable = 0;
+                    lastLength = length;
+                    if (stable >= 3) return true;
+                }
+            } catch { }
+            Thread.Sleep(700);
+        }
+        return false;
+    }
+
+    private static IEnumerable<dynamic> Enumerate(dynamic items)
+    {
+        int count = 0;
+        try { count = (int)items.Count; } catch { }
+        for (int i = 0; i < count; i++) {
+            dynamic? item = null;
+            try { item = items.Item(i); } catch { }
+            if (item is not null) yield return item;
+        }
+    }
+
+    private static string SafeName(dynamic item)
+    {
+        try { return Convert.ToString(item.Name) ?? ""; } catch { return ""; }
+    }
+
+    private static bool SafeIsFolder(dynamic item)
+    {
+        try { return (bool)item.IsFolder; } catch { return false; }
+    }
+
+    private static long SafeSize(dynamic item)
+    {
+        try { return Convert.ToInt64(item.Size); } catch { return -1; }
+    }
+
+    private static string Sanitize(string value)
+    {
+        foreach (char c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '_');
+        return value.Trim();
+    }
+
+    private static void Release(object? value)
+    {
+        if (value is not null && Marshal.IsComObject(value)) {
+            try { Marshal.FinalReleaseComObject(value); } catch { }
+        }
+    }
+}

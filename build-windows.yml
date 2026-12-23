@@ -1,0 +1,32 @@
+name: Build AppleWindow for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish self-contained application
+        run: dotnet publish AppleWindow/AppleWindow.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Build installer
+        shell: cmd
+        run: |
+          if not exist dist mkdir dist
+          "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" installer\AppleWindow.iss
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppleWindow-Setup
+          path: dist/AppleWindow-Setup-0.1.0.exe
+          if-no-files-found: error
