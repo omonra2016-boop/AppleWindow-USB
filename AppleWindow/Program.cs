@@ -26,7 +26,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.1";
+        Text = "AppleWindow 0.1.2";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -38,7 +38,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.1  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow 0.1.2  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
@@ -76,12 +76,12 @@ internal sealed class MainForm : Form
     {
         scanButton.Enabled = false;
         copyButton.Enabled = false;
-        status.Text = "Ищу iPhone и папку DCIM…";
+        status.Text = "Ищу iPhone и доступные фото…";
         dcimFolders.Clear();
         try {
             dcimFolders = await ShellPhoneAccess.RunStaAsync(ShellPhoneAccess.FindDcimFolders);
             status.Text = dcimFolders.Count > 0
-                ? $"Найдена папка DCIM. Источников: {dcimFolders.Count}. Можно копировать."
+                ? $"Найдено хранилище iPhone. Источников: {dcimFolders.Count}. Можно копировать."
                 : "iPhone не найден или DCIM недоступна. " + ShellPhoneAccess.LastScanDiagnostics;
         }
         catch (Exception ex) {
@@ -152,6 +152,7 @@ internal static class ShellPhoneAccess
     public static List<PhoneFolder> FindDcimFolders()
     {
         var found = new List<PhoneFolder>();
+        var storageFallback = new List<PhoneFolder>();
         var seen = new List<string>();
         var candidates = new List<string>();
         var errors = new List<string>();
@@ -178,14 +179,18 @@ internal static class ShellPhoneAccess
                 candidates.Add(name);
                 try {
                     dynamic deviceFolder = device.GetFolder;
-                    FindDcimRecursive(deviceFolder, name, 0, found, errors, listing, ref foldersVisited, ref entriesSeen);
+                    FindDcimRecursive(deviceFolder, name, 0, found, storageFallback, storageFallback, errors, listing, ref foldersVisited, ref entriesSeen);
                 } catch (Exception ex) {
                     errors.Add(FormatError(name, ex));
                 }
             }
 
+            if (found.Count == 0 && storageFallback.Count > 0) found.AddRange(storageFallback);
+
             LastScanDiagnostics = found.Count > 0
-                ? "Найдены папки DCIM: " + found.Count
+                ? (storageFallback.Count > 0 && found.Count == storageFallback.Count
+                    ? "DCIM не обнаружена. Используем доступное хранилище Internal Storage: "
+                    : "Найдены папки DCIM: ") + found.Count
                 : candidates.Count > 0
                     ? "Устройство обнаружено (" + string.Join(", ", candidates) + "), но DCIM не найдена. " +
                       $"Проверено папок: {foldersVisited}, элементов: {entriesSeen}. " +
@@ -201,7 +206,7 @@ internal static class ShellPhoneAccess
     }
 
     private static void FindDcimRecursive(dynamic folder, string path, int depth, List<PhoneFolder> found,
-        List<string> errors, List<string> listing, ref int foldersVisited, ref int entriesSeen)
+        List<PhoneFolder> storageFallback, List<string> errors, List<string> listing, ref int foldersVisited, ref int entriesSeen)
     {
         if (depth > 8) return;
         foldersVisited++;
@@ -229,6 +234,10 @@ internal static class ShellPhoneAccess
             bool isFolder = SafeIsFolder(item);
             listing.Add(path + " → " + (string.IsNullOrWhiteSpace(name) ? "(без имени)" : name) + (isFolder ? " [папка]" : " [файл]"));
             if (!isFolder) continue;
+            if (name.Equals("Internal Storage", StringComparison.OrdinalIgnoreCase)) {
+                try { storageFallback.Add(new PhoneFolder(item.GetFolder, path + "\\\\" + name)); }
+                catch (Exception ex) { errors.Add(FormatError(path + "\\\\" + name, ex)); }
+            }
             if (name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) {
                 try { found.Add(new PhoneFolder(item.GetFolder, path + "\\\\" + name)); }
                 catch (Exception ex) { errors.Add(FormatError(path + "\\\\" + name, ex)); }
@@ -261,7 +270,8 @@ internal static class ShellPhoneAccess
         int copied = 0, skipped = 0;
         try {
             foreach (var source in sources) {
-                string targetRoot = Path.Combine(destination, "DCIM");
+                string folderName = source.Name.Contains("Internal Storage", StringComparison.OrdinalIgnoreCase) ? "iPhone" : "DCIM";
+                string targetRoot = Path.Combine(destination, folderName);
                 Directory.CreateDirectory(targetRoot);
                 dynamic targetFolder = shell.NameSpace(targetRoot);
                 if (targetFolder is null) throw new IOException("Не удалось открыть папку назначения.");
