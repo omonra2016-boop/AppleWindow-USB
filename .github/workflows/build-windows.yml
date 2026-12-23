@@ -9,10 +9,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout
+       - name: Checkout
         uses: actions/checkout@v4
-      - name: Install .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        with:
+          repository: omonra2016-boop/AppleWindow-USB
+          ref: main
         with:
           dotnet-version: 8.0.x
       - name: Publish self-contained application
