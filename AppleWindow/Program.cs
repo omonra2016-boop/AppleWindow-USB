@@ -155,6 +155,8 @@ internal static class ShellPhoneAccess
         var seen = new List<string>();
         var candidates = new List<string>();
         var errors = new List<string>();
+        int foldersVisited = 0;
+        int entriesSeen = 0;
         var shellType = Type.GetTypeFromProgID("Shell.Application")
             ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
         dynamic shell = Activator.CreateInstance(shellType)!;
@@ -175,16 +177,18 @@ internal static class ShellPhoneAccess
                 candidates.Add(name);
                 try {
                     dynamic deviceFolder = device.GetFolder;
-                    FindDcimRecursive(deviceFolder, name, 0, found);
+                    FindDcimRecursive(deviceFolder, name, 0, found, errors, ref foldersVisited, ref entriesSeen);
                 } catch (Exception ex) {
-                    errors.Add(name + ": " + ex.Message);
+                    errors.Add(FormatError(name, ex));
                 }
             }
 
             LastScanDiagnostics = found.Count > 0
                 ? "Найдены папки DCIM: " + found.Count
                 : candidates.Count > 0
-                    ? "Устройство обнаружено (" + string.Join(", ", candidates) + "), но DCIM не открылась. " + string.Join(" | ", errors)
+                    ? "Устройство обнаружено (" + string.Join(", ", candidates) + "), но DCIM не найдена. " +
+                      $"Проверено папок: {foldersVisited}, элементов: {entriesSeen}. " +
+                      (errors.Count == 0 ? "Ошибок чтения Windows не вернула." : string.Join(" | ", errors.Take(5)))
                     : "Windows Shell видит в «Этот компьютер»: " +
                       (seen.Count == 0 ? "ни одного устройства." : string.Join(", ", seen.Take(12))) +
                       (seen.Count > 12 ? "…" : "") +
@@ -194,22 +198,55 @@ internal static class ShellPhoneAccess
         finally { Release(shell); }
     }
 
-    private static void FindDcimRecursive(dynamic folder, string path, int depth, List<PhoneFolder> found)
+    private static void FindDcimRecursive(dynamic folder, string path, int depth, List<PhoneFolder> found,
+        List<string> errors, ref int foldersVisited, ref int entriesSeen)
     {
         if (depth > 8) return;
-        foreach (var item in Enumerate(folder.Items())) {
-            if (!SafeIsFolder(item)) continue;
-            var name = SafeName(item);
-            if (name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) {
-                try { found.Add(new PhoneFolder(item.GetFolder, path + "\\" + name)); }
-                catch { }
+        foldersVisited++;
+        dynamic items;
+        int count;
+        try {
+            items = folder.Items();
+            count = (int)items.Count;
+        } catch (Exception ex) {
+            errors.Add(FormatError(path + " (чтение списка)", ex));
+            return;
+        }
+
+        for (int i = 0; i < count; i++) {
+            dynamic item;
+            try {
+                item = items.Item(i);
+                entriesSeen++;
+            } catch (Exception ex) {
+                errors.Add(FormatError(path + " (элемент " + i + ")", ex));
                 continue;
             }
+
+            string name = SafeName(item);
+            if (!SafeIsFolder(item)) continue;
+            if (name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) {
+                try { found.Add(new PhoneFolder(item.GetFolder, path + "\\\\" + name)); }
+                catch (Exception ex) { errors.Add(FormatError(path + "\\\\" + name, ex)); }
+                continue;
+            }
+
             try {
                 dynamic child = item.GetFolder;
-                FindDcimRecursive(child, path + "\\" + name, depth + 1, found);
-            } catch { }
+                FindDcimRecursive(child, path + "\\\\" + name, depth + 1, found,
+                    errors, ref foldersVisited, ref entriesSeen);
+            } catch (Exception ex) {
+                errors.Add(FormatError(path + "\\\\" + name, ex));
+            }
         }
+    }
+
+    private static string FormatError(string stage, Exception ex)
+    {
+        Exception actual = ex is System.Reflection.TargetInvocationException tie && tie.InnerException is not null
+            ? tie.InnerException : ex;
+        string hresult = "0x" + actual.HResult.ToString("X8");
+        return stage + ": " + actual.Message + " [" + hresult + "]";
     }
 
     public static CopyResult CopyDcim(List<PhoneFolder> sources, string destination, IProgress<CopyProgress> progress)
