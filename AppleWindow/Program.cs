@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.4";
+        Text = "AppleWindow 0.1.5";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.4  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow 0.1.5  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
@@ -289,91 +289,174 @@ internal static class ShellPhoneAccess
         return stage + ": " + actual.Message + " [" + hresult + "]";
     }
 
+    private sealed record PendingCopy(string Name, string TempDirectory, string TempPath, string FinalPath, long Expected, object TargetFolder);
+
     public static CopyResult CopyDcim(List<PhoneFolder> sources, string destination, IProgress<CopyProgress> progress)
     {
         dynamic shell = GetShellApplication();
         int copied = 0, skipped = 0;
         var errors = new List<string>();
+        var pending = new List<PendingCopy>();
+        var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string stagingRoot = Path.Combine(destination, ".AppleWindow-Transfer");
+        Directory.CreateDirectory(stagingRoot);
         try {
+            try { new DirectoryInfo(stagingRoot).Attributes |= FileAttributes.Hidden; } catch { }
+
             foreach (var source in sources) {
-                string folderName = source.Name.Contains("Internal Storage", StringComparison.OrdinalIgnoreCase) ? "iPhone" : "DCIM";
-                string targetRoot = Path.Combine(destination, folderName);
-                Directory.CreateDirectory(targetRoot);
-                dynamic targetFolder = shell.NameSpace(targetRoot);
-                if (targetFolder is null) throw new IOException("Не удалось открыть папку назначения.");
-                CopyFolder(shell, source.ShellFolder, targetFolder, targetRoot, ref copied, ref skipped, errors, progress);
+                try {
+                    QueueFolder(shell, source.ShellFolder, destination, stagingRoot,
+                        pending, reservedPaths, ref skipped, errors);
+                } catch (Exception ex) {
+                    errors.Add(FormatError(source.Name, ex));
+                }
             }
+
+            int total = pending.Count;
+            progress.Report(new CopyProgress(
+                total == 0 ? "Новых файлов для копирования нет." : $"Передача поставлена в очередь: {total} файлов…",
+                0, total > 0));
+
+            var states = pending.ToDictionary(x => x.TempPath, _ => (LastLength: -1L, Stable: 0),
+                StringComparer.OrdinalIgnoreCase);
+            var completed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            DateTime deadline = DateTime.UtcNow.AddMinutes(45);
+
+            while (completed.Count < pending.Count && DateTime.UtcNow < deadline) {
+                foreach (var file in pending) {
+                    if (completed.Contains(file.TempPath)) continue;
+                    try {
+                        if (!File.Exists(file.TempPath)) continue;
+                        long length = new FileInfo(file.TempPath).Length;
+                        var state = states[file.TempPath];
+
+                        if (file.Expected > 0 && length > file.Expected) {
+                            errors.Add($"Размер файла больше ожидаемого: {file.Name} ({length} вместо {file.Expected} байт).");
+                            completed.Add(file.TempPath);
+                            Release(file.TargetFolder);
+                            continue;
+                        }
+
+                        int stable = file.Expected > 0
+                            ? (length == file.Expected ? state.Stable + 1 : 0)
+                            : (length == state.LastLength ? state.Stable + 1 : 0);
+                        states[file.TempPath] = (length, stable);
+
+                        // Два последовательных подтверждения размера вместо прежних
+                        // трёх проверок с ожиданием по 700 мс для каждого файла.
+                        if (stable < 2) continue;
+
+                        string finalPath = file.FinalPath;
+                        if (File.Exists(finalPath))
+                            finalPath = GetUniquePath(destination, file.Name, reservedPaths);
+                        File.Move(file.TempPath, finalPath);
+                        copied++;
+                        completed.Add(file.TempPath);
+                        Release(file.TargetFolder);
+                        progress.Report(new CopyProgress(
+                            $"Скопировано {copied} из {total}: {file.Name}",
+                            total == 0 ? 100 : copied * 100 / total));
+                        try { Directory.Delete(file.TempDirectory, true); } catch { }
+                    } catch (Exception ex) {
+                        errors.Add(FormatError(file.Name, ex));
+                        completed.Add(file.TempPath);
+                        Release(file.TargetFolder);
+                    }
+                }
+
+                if (completed.Count < pending.Count) Thread.Sleep(500);
+            }
+
+            foreach (var file in pending) {
+                if (completed.Contains(file.TempPath)) continue;
+                skipped++;
+                errors.Add($"Не удалось подтвердить завершение копирования: {file.Name}. Временный файл оставлен для проверки.");
+                Release(file.TargetFolder);
+            }
+
+            if (completed.Count == pending.Count) {
+                try { Directory.Delete(stagingRoot, true); } catch { }
+            }
+
+            progress.Report(new CopyProgress(
+                $"Передача завершена. Скопировано: {copied}, пропущено: {skipped}.",
+                100));
             return new CopyResult(copied, skipped, errors);
         }
         finally { GC.KeepAlive(shell); }
     }
 
-    private static void CopyFolder(dynamic shell, dynamic sourceFolder, dynamic targetFolder, string targetPath,
-        ref int copied, ref int skipped, List<string> errors, IProgress<CopyProgress> progress)
+    private static void QueueFolder(dynamic shell, dynamic sourceFolder, string destination,
+        string stagingRoot, List<PendingCopy> pending, HashSet<string> reservedPaths,
+        ref int skipped, List<string> errors)
     {
         foreach (var item in Enumerate(sourceFolder.Items())) {
             string name = Sanitize(SafeName(item));
             if (string.IsNullOrWhiteSpace(name)) continue;
+
             if (SafeIsFolder(item)) {
-                string childPath = Path.Combine(targetPath, name);
-                Directory.CreateDirectory(childPath);
-                dynamic? childTarget = shell.NameSpace(childPath);
-                if (childTarget is null) { skipped++; continue; }
                 try {
                     dynamic childSource = item.GetFolder;
-                    CopyFolder(shell, childSource, childTarget, childPath, ref copied, ref skipped, errors, progress);
+                    QueueFolder(shell, childSource, destination, stagingRoot,
+                        pending, reservedPaths, ref skipped, errors);
                 } catch (Exception ex) {
                     skipped++;
-                    errors.Add(FormatError(childPath, ex));
+                    errors.Add(FormatError(name, ex));
                 }
-                finally { Release(childTarget); }
                 continue;
             }
 
-            string filePath = Path.Combine(targetPath, name);
-            if (File.Exists(filePath)) { skipped++; continue; }
-
             try {
                 long expected = SafeSize(item);
-                progress.Report(new CopyProgress($"Копирую: {name}", 0, true));
-                targetFolder.CopyHere(item, 20);
-                long timeoutSeconds = expected > 0
-                    ? Math.Clamp(60L + expected / (1024L * 1024L), 60L, 900L)
-                    : 180L;
-                if (WaitForCopy(filePath, expected, TimeSpan.FromSeconds(timeoutSeconds))) {
-                    copied++;
-                    progress.Report(new CopyProgress($"Скопировано: {copied}. Последний файл: {name}", 0, true));
-                } else {
-                    skipped++;
-                    errors.Add($"Тайм-аут ожидания файла: {name} (ожидание {timeoutSeconds} сек.)");
-                    progress.Report(new CopyProgress($"Не дождался завершения: {name}", 0, true));
+                string candidate = Path.Combine(destination, name);
+
+                // Уже полностью скопированный файл считаем готовым.
+                if (File.Exists(candidate) && expected > 0) {
+                    try {
+                        if (new FileInfo(candidate).Length == expected) {
+                            skipped++;
+                            reservedPaths.Add(candidate);
+                            continue;
+                        }
+                    } catch { }
+                }
+
+                // Ничего не перезаписываем. При конфликте выбираем имя с номером.
+                if (File.Exists(candidate) || reservedPaths.Contains(candidate))
+                    candidate = GetUniquePath(destination, name, reservedPaths);
+                reservedPaths.Add(candidate);
+
+                string tempDirectory = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tempDirectory);
+                dynamic targetFolder = shell.NameSpace(tempDirectory);
+                if (targetFolder is null)
+                    throw new IOException("Windows Shell не открыл временную папку для передачи.");
+
+                try {
+                    targetFolder.CopyHere(item, 20);
+                    pending.Add(new PendingCopy(name, tempDirectory,
+                        Path.Combine(tempDirectory, name), candidate, expected, targetFolder));
+                } catch {
+                    Release(targetFolder);
+                    throw;
                 }
             } catch (Exception ex) {
                 skipped++;
                 errors.Add(FormatError(name, ex));
-                progress.Report(new CopyProgress($"Ошибка файла: {name}", 0, true));
             }
         }
     }
 
-    private static bool WaitForCopy(string path, long expected, TimeSpan timeout)
+    private static string GetUniquePath(string destination, string name, HashSet<string> reservedPaths)
     {
-        var timer = Stopwatch.StartNew();
-        long lastLength = -1;
-        int stable = 0;
-        while (timer.Elapsed < timeout) {
-            try {
-                if (File.Exists(path)) {
-                    long length = new FileInfo(path).Length;
-                    if (length == lastLength && (expected <= 0 || length >= expected)) stable++;
-                    else stable = 0;
-                    lastLength = length;
-                    if (stable >= 3) return true;
-                }
-            } catch { }
-            Thread.Sleep(700);
+        string stem = Path.GetFileNameWithoutExtension(name);
+        string extension = Path.GetExtension(name);
+        for (int number = 2; number < 100000; number++) {
+            string candidate = Path.Combine(destination, $"{stem} ({number}){extension}");
+            if (!File.Exists(candidate) && !reservedPaths.Contains(candidate))
+                return candidate;
         }
-        return false;
+        throw new IOException("Не удалось подобрать свободное имя для файла: " + name);
     }
 
     private static IEnumerable<dynamic> Enumerate(dynamic items)
