@@ -289,7 +289,7 @@ internal static class ShellPhoneAccess
         return stage + ": " + actual.Message + " [" + hresult + "]";
     }
 
-    private sealed record PendingCopy(string Name, string TempDirectory, string TempPath, string FinalPath, long Expected, object TargetFolder);
+    private sealed record PendingCopy(string Name, string TempDirectory, string TempPath, string FinalPath, long Expected, object SourceItem, object TargetFolder);
 
     public static CopyResult CopyDcim(List<PhoneFolder> sources, string destination, IProgress<CopyProgress> progress)
     {
