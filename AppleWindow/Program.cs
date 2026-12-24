@@ -435,7 +435,7 @@ internal static class ShellPhoneAccess
                 try {
                     targetFolder.CopyHere(item, 20);
                     pending.Add(new PendingCopy(name, tempDirectory,
-                        Path.Combine(tempDirectory, name), candidate, expected, targetFolder));
+                        Path.Combine(tempDirectory, name), candidate, expected, item, targetFolder));
                 } catch {
                     Release(targetFolder);
                     throw;
