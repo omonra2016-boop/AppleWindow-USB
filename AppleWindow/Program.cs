@@ -323,6 +323,11 @@ internal static class ShellPhoneAccess
             DateTime deadline = DateTime.UtcNow.AddMinutes(45);
 
             while (completed.Count < pending.Count && DateTime.UtcNow < deadline) {
+                // Shell.CopyHere выполняется асинхронно и может отправлять COM/оконные
+                // сообщения в STA-поток. Без обработки очереди сообщений копирование
+                // с виртуального устройства iPhone может зависнуть до появления файла.
+                System.Windows.Forms.Application.DoEvents();
+
                 foreach (var file in pending) {
                     if (completed.Contains(file.TempPath)) continue;
                     try {
@@ -364,7 +369,7 @@ internal static class ShellPhoneAccess
                     }
                 }
 
-                if (completed.Count < pending.Count) Thread.Sleep(500);
+                if (completed.Count < pending.Count) Thread.Sleep(100);
             }
 
             foreach (var file in pending) {
