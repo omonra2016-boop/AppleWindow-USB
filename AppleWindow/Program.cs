@@ -112,7 +112,8 @@ internal sealed class MainForm : Form
             var result = await ShellPhoneAccess.RunStaAsync(() => ShellPhoneAccess.CopyDcim(dcimFolders, destination, reporter));
             progress.Style = ProgressBarStyle.Blocks;
             progress.Value = 100;
-            status.Text = $"Готово. Скопировано файлов: {result.Copied}, пропущено: {result.Skipped}.";
+            status.Text = $"Готово. Скопировано: {result.Copied}, пропущено: {result.Skipped}." +
+                (result.Errors.Count > 0 ? " Первая ошибка: " + result.Errors[0] : "");
         }
         catch (Exception ex) {
             progress.Style = ProgressBarStyle.Blocks;
@@ -127,7 +128,7 @@ internal sealed class MainForm : Form
 
 internal sealed record PhoneFolder(object ShellFolder, string Name);
 internal sealed record CopyProgress(string Message, int Percent, bool Indeterminate = false);
-internal sealed record CopyResult(int Copied, int Skipped);
+internal sealed record CopyResult(int Copied, int Skipped, IReadOnlyList<string> Errors);
 
 internal static class ShellPhoneAccess
 {
@@ -161,6 +162,21 @@ internal static class ShellPhoneAccess
     private const int ThisPc = 17;
 
     public static string LastScanDiagnostics { get; private set; } = "";
+    private static object? _shellApplication;
+
+    // Shell.Application и все его COM-объекты живут на одном постоянном STA-потоке.
+    // Не освобождаем оболочку между поиском устройства и копированием.
+    private static dynamic GetShellApplication()
+    {
+        if (_shellApplication is null)
+        {
+            var shellType = Type.GetTypeFromProgID("Shell.Application")
+                ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
+            _shellApplication = Activator.CreateInstance(shellType)
+                ?? throw new InvalidOperationException("Не удалось запустить Windows Shell.");
+        }
+        return _shellApplication;
+    }
 
     public static List<PhoneFolder> FindDcimFolders()
     {
@@ -172,9 +188,7 @@ internal static class ShellPhoneAccess
         var listing = new List<string>();
         int foldersVisited = 0;
         int entriesSeen = 0;
-        var shellType = Type.GetTypeFromProgID("Shell.Application")
-            ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
-        dynamic shell = Activator.CreateInstance(shellType)!;
+        dynamic shell = GetShellApplication();
         try {
             dynamic root = shell.NameSpace(ThisPc);
             if (root is null) {
@@ -215,7 +229,7 @@ internal static class ShellPhoneAccess
                       ". Если iPhone здесь нет, проверим службу Apple Mobile Device и USB-подключение.";
             return found;
         }
-        finally { Release(shell); }
+        finally { GC.KeepAlive(shell); }
     }
 
     private static void FindDcimRecursive(dynamic folder, string path, int depth, List<PhoneFolder> found,
@@ -277,10 +291,9 @@ internal static class ShellPhoneAccess
 
     public static CopyResult CopyDcim(List<PhoneFolder> sources, string destination, IProgress<CopyProgress> progress)
     {
-        var shellType = Type.GetTypeFromProgID("Shell.Application")
-            ?? throw new InvalidOperationException("Компонент Windows Shell недоступен.");
-        dynamic shell = Activator.CreateInstance(shellType)!;
+        dynamic shell = GetShellApplication();
         int copied = 0, skipped = 0;
+        var errors = new List<string>();
         try {
             foreach (var source in sources) {
                 string folderName = source.Name.Contains("Internal Storage", StringComparison.OrdinalIgnoreCase) ? "iPhone" : "DCIM";
@@ -288,15 +301,15 @@ internal static class ShellPhoneAccess
                 Directory.CreateDirectory(targetRoot);
                 dynamic targetFolder = shell.NameSpace(targetRoot);
                 if (targetFolder is null) throw new IOException("Не удалось открыть папку назначения.");
-                CopyFolder(shell, source.ShellFolder, targetFolder, targetRoot, ref copied, ref skipped, progress);
+                CopyFolder(shell, source.ShellFolder, targetFolder, targetRoot, ref copied, ref skipped, errors, progress);
             }
-            return new CopyResult(copied, skipped);
+            return new CopyResult(copied, skipped, errors);
         }
-        finally { Release(shell); }
+        finally { GC.KeepAlive(shell); }
     }
 
     private static void CopyFolder(dynamic shell, dynamic sourceFolder, dynamic targetFolder, string targetPath,
-        ref int copied, ref int skipped, IProgress<CopyProgress> progress)
+        ref int copied, ref int skipped, List<string> errors, IProgress<CopyProgress> progress)
     {
         foreach (var item in Enumerate(sourceFolder.Items())) {
             string name = Sanitize(SafeName(item));
@@ -308,8 +321,11 @@ internal static class ShellPhoneAccess
                 if (childTarget is null) { skipped++; continue; }
                 try {
                     dynamic childSource = item.GetFolder;
-                    CopyFolder(shell, childSource, childTarget, childPath, ref copied, ref skipped, progress);
-                } catch { skipped++; }
+                    CopyFolder(shell, childSource, childTarget, childPath, ref copied, ref skipped, errors, progress);
+                } catch (Exception ex) {
+                    skipped++;
+                    errors.Add(FormatError(childPath, ex));
+                }
                 finally { Release(childTarget); }
                 continue;
             }
@@ -319,15 +335,24 @@ internal static class ShellPhoneAccess
 
             try {
                 long expected = SafeSize(item);
+                progress.Report(new CopyProgress($"Копирую: {name}", 0, true));
                 targetFolder.CopyHere(item, 20);
-                if (WaitForCopy(filePath, expected, TimeSpan.FromMinutes(8))) {
+                long timeoutSeconds = expected > 0
+                    ? Math.Clamp(60L + expected / (1024L * 1024L), 60L, 900L)
+                    : 180L;
+                if (WaitForCopy(filePath, expected, TimeSpan.FromSeconds(timeoutSeconds))) {
                     copied++;
                     progress.Report(new CopyProgress($"Скопировано: {copied}. Последний файл: {name}", 0, true));
                 } else {
                     skipped++;
-                    progress.Report(new CopyProgress($"Не удалось дождаться файла: {name}", 0, true));
+                    errors.Add($"Тайм-аут ожидания файла: {name} (ожидание {timeoutSeconds} сек.)");
+                    progress.Report(new CopyProgress($"Не дождался завершения: {name}", 0, true));
                 }
-            } catch { skipped++; }
+            } catch (Exception ex) {
+                skipped++;
+                errors.Add(FormatError(name, ex));
+                progress.Report(new CopyProgress($"Ошибка файла: {name}", 0, true));
+            }
         }
     }
 
