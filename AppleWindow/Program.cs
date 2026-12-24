@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.3";
+        Text = "AppleWindow 0.1.4";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.3  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow 0.1.4  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
