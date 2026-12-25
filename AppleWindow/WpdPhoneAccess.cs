@@ -139,7 +139,7 @@ internal static class WpdPhoneAccess
                 properties.GetValues(DeviceRoot, null, out var values);
 
                 string friendlyName = "";
-                try { values.GetStringValue(DeviceFriendlyNameKey, out friendlyName); } catch { }
+                try { var friendlyNameKey = DeviceFriendlyNameKey; values.GetStringValue(ref friendlyNameKey, out friendlyName); } catch { }
                 string identity = friendlyName + " " + id;
                 candidates.Add(string.IsNullOrWhiteSpace(friendlyName) ? id : friendlyName);
 
@@ -174,17 +174,18 @@ internal static class WpdPhoneAccess
         _properties!.GetValues(objectId, null, out var values);
 
         string name = objectId;
-        try { values.GetStringValue(ObjectNameKey, out name); } catch { }
+        try { var nameKey = ObjectNameKey; values.GetStringValue(ref nameKey, out name); } catch { }
         if (string.IsNullOrWhiteSpace(name)) name = objectId;
 
         Guid contentType = Guid.Empty;
-        try { values.GetGuidValue(ObjectContentTypeKey, out contentType); } catch { }
+        try { var contentTypeKey = ObjectContentTypeKey; values.GetGuidValue(ref contentTypeKey, out contentType); } catch { }
         bool isFolder = contentType == FolderContentType || contentType == FunctionalContentType;
 
         long size = 0;
         try
         {
-            values.GetUnsignedLargeIntegerValue(ObjectSizeKey, out ulong rawSize);
+            var sizeKey = ObjectSizeKey;
+            values.GetUnsignedLargeIntegerValue(ref sizeKey, out ulong rawSize);
             size = rawSize > long.MaxValue ? 0 : (long)rawSize;
         }
         catch { }
