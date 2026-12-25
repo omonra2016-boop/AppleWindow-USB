@@ -259,7 +259,8 @@ internal static class WpdPhoneAccess
             {
                 _content!.Transfer(out var resources);
                 uint optimal = 0;
-                resources.GetStream(file.Id, ref ResourceDefaultKey, 0, ref optimal, out var rawStream);
+                var resourceKey = ResourceDefaultKey;
+                resources.GetStream(file.Id, ref resourceKey, 0, ref optimal, out var rawStream);
                 ComIStream sourceStream = (ComIStream)rawStream;
                 int bufferSize = (int)Math.Clamp(optimal == 0 ? 256 * 1024 : optimal, 16 * 1024, 1024 * 1024);
                 byte[] buffer = new byte[bufferSize];
