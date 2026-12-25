@@ -1,16 +1,16 @@
-#define AppName "AppleWindow"
-#define AppVersion "0.1.10"
+#define AppName "AppleWindow WPD Pilot"
+#define AppVersion "0.2.0"
 #define AppPublisher "AppleWindow"
 
 [Setup]
-AppId={{A7A4A7C2-87E1-4D7B-92B1-9C3F2B51C118}
+AppId={{DDA6CDA1-1DAB-42AA-913D-08B4C3C2A020}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={localappdata}\Programs\AppleWindow
-DefaultGroupName=AppleWindow
+DefaultDirName={localappdata}\Programs\AppleWindow-WPD-Pilot
+DefaultGroupName=AppleWindow WPD Pilot
 OutputDir=..\dist
-OutputBaseFilename=AppleWindow-Setup-0.1.10
+OutputBaseFilename=AppleWindow-WPD-Pilot-Setup-0.2.0
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -25,8 +25,8 @@ Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cr
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные значки:"
 
 [Icons]
-Name: "{group}\AppleWindow"; Filename: "{app}\AppleWindow.exe"
-Name: "{autodesktop}\AppleWindow"; Filename: "{app}\AppleWindow.exe"; Tasks: desktopicon
+Name: "{group}\AppleWindow WPD Pilot"; Filename: "{app}\AppleWindow.exe"
+Name: "{autodesktop}\AppleWindow WPD Pilot"; Filename: "{app}\AppleWindow.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\AppleWindow.exe"; Description: "Запустить AppleWindow"; Flags: postinstall nowait skipifsilent
