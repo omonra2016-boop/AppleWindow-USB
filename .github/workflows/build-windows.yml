@@ -33,5 +33,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AppleWindow-Setup
-          path: dist/AppleWindow-Setup-0.1.6.exe
+          path: dist/AppleWindow-Setup-0.1.7.exe
           if-no-files-found: error
