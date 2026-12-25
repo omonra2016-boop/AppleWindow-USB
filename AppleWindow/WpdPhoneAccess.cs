@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PortableDeviceApiLib;
-using PortableDeviceTypesLib;
 using ComIStream = System.Runtime.InteropServices.ComTypes.IStream;
 
 namespace AppleWindow;
@@ -119,7 +118,7 @@ internal static class WpdPhoneAccess
             try
             {
                 candidate = new PortableDeviceClass();
-                var clientInfo = (IPortableDeviceValues)new PortableDeviceValuesClass();
+                var clientInfo = (IPortableDeviceValues)new PortableDeviceTypesLib.PortableDeviceValuesClass();
                 var clientNameKey = new _tagpropertykey
                 {
                     fmtid = new Guid(0x204D9F0C, 0x2292, 0x4080, 0x9F, 0x42, 0x40, 0x66, 0x4E, 0x70, 0xF8, 0x59),
