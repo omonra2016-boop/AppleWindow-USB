@@ -20,14 +20,14 @@ jobs:
       - name: Generate WPD COM interop assemblies
         shell: pwsh
         run: |
-          $tlbimp = "$env:WINDIR\\Microsoft.NET\\Framework64\\v4.0.30319\\tlbimp.exe"
+          $tlbimp = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\tlbimp.exe"
           if (!(Test-Path $tlbimp)) {
-            $tlbimp = Get-ChildItem "${env:ProgramFiles(x86)}\\Microsoft SDKs\\Windows" -Filter tlbimp.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
+            $tlbimp = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows" -Filter tlbimp.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
           }
           if (!$tlbimp) { throw "tlbimp.exe was not found on the Windows runner." }
-          & $tlbimp "$env:WINDIR\\System32\\PortableDeviceApi.dll" /out:AppleWindow\\Interop.PortableDeviceApiLib.dll /namespace:PortableDeviceApiLib /machine:Agnostic
+          & $tlbimp "$env:WINDIR\System32\PortableDeviceApi.dll" /out:AppleWindow\Interop.PortableDeviceApiLib.dll /namespace:PortableDeviceApiLib /machine:Agnostic
           if ($LASTEXITCODE -ne 0) { throw "Failed to import PortableDeviceApi.dll" }
-          & $tlbimp "$env:WINDIR\\System32\\PortableDeviceTypes.dll" /out:AppleWindow\\Interop.PortableDeviceTypesLib.dll /namespace:PortableDeviceTypesLib /machine:Agnostic
+          & $tlbimp "$env:WINDIR\System32\PortableDeviceTypes.dll" /out:AppleWindow\Interop.PortableDeviceTypesLib.dll /namespace:PortableDeviceTypesLib /machine:Agnostic
           if ($LASTEXITCODE -ne 0) { throw "Failed to import PortableDeviceTypes.dll" }
 
       - name: Publish WPD pilot
