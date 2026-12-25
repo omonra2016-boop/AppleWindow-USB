@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.6";
+        Text = "AppleWindow 0.1.7";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -347,6 +347,9 @@ internal static class ShellPhoneAccess
                         : 300L;
                     DateTime deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
                     long lastLength = -1;
+                    long lastReportedLength = 0;
+                    long lastReportTick = Stopwatch.GetTimestamp();
+                    var transferClock = Stopwatch.StartNew();
                     int stableChecks = 0;
                     bool finished = false;
 
@@ -362,6 +365,26 @@ internal static class ShellPhoneAccess
                                 stableChecks = length == file.Expected ? stableChecks + 1 : 0;
                             else
                                 stableChecks = length == lastLength ? stableChecks + 1 : 0;
+
+                            long nowTick = Stopwatch.GetTimestamp();
+                            double reportSeconds = (nowTick - lastReportTick) / (double)Stopwatch.Frequency;
+                            if (reportSeconds >= 0.5) {
+                                double speed = Math.Max(0, length - lastReportedLength) / reportSeconds;
+                                string sizeText = file.Expected > 0
+                                    ? $"{FormatSize(length)} / {FormatSize(file.Expected)}"
+                                    : $"{FormatSize(length)}";
+                                string percentText = file.Expected > 0
+                                    ? $" ({Math.Clamp(length * 100 / file.Expected, 0, 100)}%)"
+                                    : "";
+                                int overall = file.Expected > 0
+                                    ? (int)((index + Math.Clamp((double)length / file.Expected, 0, 1)) * 100 / total)
+                                    : index * 100 / total;
+                                progress.Report(new CopyProgress(
+                                    $"Файл {index + 1}/{total}: {file.Name} | {sizeText}{percentText} | {FormatSize((long)speed)}/с | {transferClock.Elapsed:mm\\:ss}",
+                                    Math.Clamp(overall, 0, 99)));
+                                lastReportedLength = length;
+                                lastReportTick = nowTick;
+                            }
 
                             lastLength = length;
                             if (stableChecks >= 3) {
@@ -452,6 +475,16 @@ internal static class ShellPhoneAccess
                 errors.Add(FormatError(name, ex));
             }
         }
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes < 1024) return bytes + " Б";
+        double value = bytes;
+        string[] units = { "КБ", "МБ", "ГБ" };
+        int unit = -1;
+        do { value /= 1024; unit++; } while (value >= 1024 && unit < units.Length - 1);
+        return value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " " + units[unit];
     }
 
     private static string GetUniquePath(string destination, string name, HashSet<string> reservedPaths)
