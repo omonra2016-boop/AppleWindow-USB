@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.10";
+        Text = "AppleWindow WPD Pilot 0.2.0";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.10  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow WPD Pilot 0.2.0  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
@@ -80,10 +80,10 @@ internal sealed class MainForm : Form
         status.Text = "Ищу iPhone и доступные фото…";
         dcimFolders.Clear();
         try {
-            dcimFolders = await ShellPhoneAccess.RunStaAsync(ShellPhoneAccess.FindDcimFolders);
+            dcimFolders = await WpdPhoneAccess.RunStaAsync(WpdPhoneAccess.FindDcimFolders);
             status.Text = dcimFolders.Count > 0
                 ? $"Найдено хранилище iPhone. Источников: {dcimFolders.Count}. Можно копировать."
-                : "iPhone не найден или DCIM недоступна. " + ShellPhoneAccess.LastScanDiagnostics;
+                : "iPhone не найден или DCIM недоступна. " + WpdPhoneAccess.LastScanDiagnostics;
         }
         catch (Exception ex) {
             status.Text = "Не удалось обратиться к iPhone: " + ex.Message;
@@ -109,7 +109,7 @@ internal sealed class MainForm : Form
             if (!p.Indeterminate) progress.Value = Math.Clamp(p.Percent, 0, 100);
         });
         try {
-            var result = await ShellPhoneAccess.RunStaAsync(() => ShellPhoneAccess.CopyDcim(dcimFolders, destination, reporter));
+            var result = await WpdPhoneAccess.RunStaAsync(() => WpdPhoneAccess.CopyDcim(dcimFolders, destination, reporter));
             progress.Style = ProgressBarStyle.Blocks;
             progress.Value = 100;
             status.Text = $"Готово. Скопировано: {result.Copied}, пропущено: {result.Skipped}." +
