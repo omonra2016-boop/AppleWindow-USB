@@ -31,6 +31,7 @@ internal static class WpdPhoneAccess
     };
 
     private static readonly _tagpropertykey ObjectNameKey = Key(4);
+    private static readonly _tagpropertykey ObjectOriginalFileNameKey = Key(12);
     private static readonly _tagpropertykey ObjectContentTypeKey = Key(7);
     private static readonly _tagpropertykey ObjectSizeKey = Key(11);
     private static readonly _tagpropertykey ResourceDefaultKey = new()
@@ -182,6 +183,23 @@ internal static class WpdPhoneAccess
         Guid contentType = Guid.Empty;
         try { var contentTypeKey = ObjectContentTypeKey; values.GetGuidValue(ref contentTypeKey, out contentType); } catch { }
         bool isFolder = contentType == FolderContentType || contentType == FunctionalContentType;
+
+        // WPD_OBJECT_NAME is a display name and may omit the real file extension.
+        // WPD_OBJECT_ORIGINAL_FILE_NAME carries the underlying filename from iPhone.
+        if (!isFolder)
+        {
+            string originalFileName = "";
+            try
+            {
+                var originalNameKey = ObjectOriginalFileNameKey;
+                values.GetStringValue(ref originalNameKey, out originalFileName);
+            }
+            catch { }
+
+            if (!string.IsNullOrWhiteSpace(originalFileName) &&
+                (Path.HasExtension(originalFileName) || !Path.HasExtension(name)))
+                name = Path.GetFileName(originalFileName);
+        }
 
         long size = 0;
         try
