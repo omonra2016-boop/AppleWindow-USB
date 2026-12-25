@@ -1,0 +1,37 @@
+name: Build AppleWindow WPD pilot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["wpd-pilot"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish WPD pilot
+        run: dotnet publish AppleWindow/AppleWindow.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: cmd
+        run: |
+          if not exist dist mkdir dist
+          "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" installer\AppleWindow.iss
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppleWindow-WPD-Pilot-0.2.0
+          path: dist/AppleWindow-WPD-Pilot-Setup-0.2.0.exe
+          if-no-files-found: error
