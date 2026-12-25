@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.8";
+        Text = "AppleWindow 0.1.9";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.8  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow 0.1.9  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
@@ -298,7 +298,8 @@ internal static class ShellPhoneAccess
         var errors = new List<string>();
         var pending = new List<PendingCopy>();
         var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string stagingRoot = Path.Combine(destination, ".AppleWindow-Transfer");
+        string destinationRoot = Path.GetFullPath(destination);
+        string stagingRoot = Path.GetFullPath(Path.Combine(destinationRoot, ".AppleWindow-Transfer"));
         Directory.CreateDirectory(stagingRoot);
         try {
             try { new DirectoryInfo(stagingRoot).Attributes |= FileAttributes.Hidden; } catch { }
@@ -306,7 +307,7 @@ internal static class ShellPhoneAccess
             foreach (var source in sources) {
                 try {
                     string rootName = source.Name.Split(new char[] { (char)92 }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "iPhone";
-                    string sourceRoot = Path.Combine(destination, "iPhone", Sanitize(rootName));
+                    string sourceRoot = Path.GetFullPath(Path.Combine(destinationRoot, "iPhone", Sanitize(rootName)));
                     CollectFiles(source.ShellFolder, sourceRoot, pending, reservedPaths, ref skipped, errors);
                 } catch (Exception ex) {
                     errors.Add(FormatError(source.Name, ex));
@@ -332,9 +333,10 @@ internal static class ShellPhoneAccess
             // оставляла все файлы в ожидании.
             for (int index = 0; index < total; index++) {
                 var file = pending[index];
-                string tempDirectory = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
-                string tempPath = Path.Combine(tempDirectory, file.Name);
+                string tempDirectory = Path.GetFullPath(Path.Combine(stagingRoot, Guid.NewGuid().ToString("N")));
+                string tempPath = Path.GetFullPath(Path.Combine(tempDirectory, file.Name));
                 object? targetFolder = null;
+                bool transferred = false;
                 Directory.CreateDirectory(tempDirectory);
 
                 progress.Report(new CopyProgress(
@@ -418,6 +420,7 @@ internal static class ShellPhoneAccess
 
                     long actualLength = new FileInfo(tempPath).Length;
                     File.Move(tempPath, finalPath);
+                    transferred = true;
                     completedBytes += actualLength;
                     copied++;
                     progress.Report(new CopyProgress(
@@ -426,12 +429,17 @@ internal static class ShellPhoneAccess
                 }
                 catch (Exception ex) {
                     skipped++;
-                    errors.Add(FormatError(file.Name, ex));
+                    errors.Add(FormatError(file.Name, ex) +
+                        " Временные данные сохранены: " + tempDirectory);
                 }
                 finally {
                     Release(targetFolder);
                     GC.KeepAlive(file.SourceItem);
-                    try { Directory.Delete(tempDirectory, true); } catch { }
+                    // Удаляем временную папку только после успешного переноса.
+                    // При ошибке сохраняем её по полному пути для диагностики и повтора.
+                    if (transferred) {
+                        try { Directory.Delete(tempDirectory, true); } catch { }
+                    }
                 }
             }
 
