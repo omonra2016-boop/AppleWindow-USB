@@ -112,6 +112,7 @@ internal static class WpdPhoneAccess
         manager.GetDevices(ref ids[0], ref count);
 
         var candidates = new List<string>();
+        var candidateFailures = new List<string>();
         foreach (string id in ids.Where(x => !string.IsNullOrWhiteSpace(x)))
         {
             PortableDeviceClass? candidate = null;
@@ -156,8 +157,9 @@ internal static class WpdPhoneAccess
                 candidate.Close();
                 Marshal.ReleaseComObject(candidate);
             }
-            catch
+            catch (Exception ex)
             {
+                candidateFailures.Add(ex.GetType().Name + " 0x" + ex.HResult.ToString("X8") + ": " + ex.Message);
                 try { candidate?.Close(); } catch { }
                 if (candidate is not null) try { Marshal.ReleaseComObject(candidate); } catch { }
             }
@@ -165,6 +167,7 @@ internal static class WpdPhoneAccess
 
         throw new IOException("WPD не нашёл Apple iPhone. Обнаруженные устройства: " +
             (candidates.Count == 0 ? "нет доступных WPD-устройств" : string.Join("; ", candidates.Take(8))) +
+            (candidateFailures.Count == 0 ? "" : ". Ошибки открытия: " + string.Join(" | ", candidateFailures.Take(4))) +
             ". Убедитесь, что iPhone разблокирован и на нём подтверждено доверие этому компьютеру.");
     }
 
