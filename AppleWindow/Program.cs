@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.7";
+        Text = "AppleWindow 0.1.8";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.6  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow 0.1.8  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
@@ -289,7 +289,7 @@ internal static class ShellPhoneAccess
         return stage + ": " + actual.Message + " [" + hresult + "]";
     }
 
-    private sealed record PendingCopy(string Name, string FinalPath, long Expected, object SourceItem);
+    private sealed record PendingCopy(string Name, string TargetDirectory, string FinalPath, long Expected, object SourceItem);
 
     public static CopyResult CopyDcim(List<PhoneFolder> sources, string destination, IProgress<CopyProgress> progress)
     {
@@ -305,13 +305,22 @@ internal static class ShellPhoneAccess
 
             foreach (var source in sources) {
                 try {
-                    CollectFiles(source.ShellFolder, destination, pending, reservedPaths, ref skipped, errors);
+                    string rootName = source.Name.Split(new char[] { (char)92 }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "iPhone";
+                    string sourceRoot = Path.Combine(destination, "iPhone", Sanitize(rootName));
+                    CollectFiles(source.ShellFolder, sourceRoot, pending, reservedPaths, ref skipped, errors);
                 } catch (Exception ex) {
                     errors.Add(FormatError(source.Name, ex));
                 }
             }
 
             int total = pending.Count;
+            bool sizesKnown = pending.All(p => p.Expected >= 0);
+            long totalBytes = pending.Sum(p => Math.Max(0, p.Expected));
+            long completedBytes = 0;
+            long lastReportedBytes = 0;
+            long lastReportTick = Stopwatch.GetTimestamp();
+            double overallSpeed = 0;
+            var overallClock = Stopwatch.StartNew();
             if (total == 0) {
                 progress.Report(new CopyProgress("Новых файлов для копирования нет.", 100));
                 return new CopyResult(copied, skipped, errors);
@@ -347,8 +356,6 @@ internal static class ShellPhoneAccess
                         : 300L;
                     DateTime deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
                     long lastLength = -1;
-                    long lastReportedLength = 0;
-                    long lastReportTick = Stopwatch.GetTimestamp();
                     var transferClock = Stopwatch.StartNew();
                     int stableChecks = 0;
                     bool finished = false;
@@ -369,20 +376,25 @@ internal static class ShellPhoneAccess
                             long nowTick = Stopwatch.GetTimestamp();
                             double reportSeconds = (nowTick - lastReportTick) / (double)Stopwatch.Frequency;
                             if (reportSeconds >= 0.5) {
-                                double speed = Math.Max(0, length - lastReportedLength) / reportSeconds;
-                                string sizeText = file.Expected > 0
+                                long aggregateBytes = completedBytes + length;
+                                double deltaBytes = Math.Max(0, aggregateBytes - lastReportedBytes);
+                                overallSpeed = reportSeconds > 0 ? deltaBytes / reportSeconds : overallSpeed;
+                                string fileSize = file.Expected >= 0
                                     ? $"{FormatSize(length)} / {FormatSize(file.Expected)}"
-                                    : $"{FormatSize(length)}";
-                                string percentText = file.Expected > 0
-                                    ? $" ({Math.Clamp(length * 100 / file.Expected, 0, 100)}%)"
+                                    : FormatSize(length);
+                                int overall = sizesKnown && totalBytes > 0
+                                    ? (int)Math.Clamp(aggregateBytes * 100.0 / totalBytes, 0, 99)
+                                    : (int)((index + (file.Expected > 0 ? Math.Clamp((double)length / file.Expected, 0, 1) : 0)) * 100 / total);
+                                string overallSize = sizesKnown
+                                    ? $"{FormatSize(aggregateBytes)} / {FormatSize(totalBytes)}"
+                                    : $"{index + 1} из {total} файлов";
+                                string eta = sizesKnown && overallSpeed > 0
+                                    ? $" | Осталось ~{TimeSpan.FromSeconds(Math.Max(0, totalBytes - aggregateBytes) / overallSpeed):hh\\:mm\\:ss}"
                                     : "";
-                                int overall = file.Expected > 0
-                                    ? (int)((index + Math.Clamp((double)length / file.Expected, 0, 1)) * 100 / total)
-                                    : index * 100 / total;
                                 progress.Report(new CopyProgress(
-                                    $"Файл {index + 1}/{total}: {file.Name} | {sizeText}{percentText} | {FormatSize((long)speed)}/с | {transferClock.Elapsed:mm\\:ss}",
+                                    $"Файл {index + 1}/{total}: {file.Name} | {fileSize} | Всего {overallSize} | {FormatSize((long)overallSpeed)}/с{eta} | {overallClock.Elapsed:hh\\:mm\\:ss}",
                                     Math.Clamp(overall, 0, 99)));
-                                lastReportedLength = length;
+                                lastReportedBytes = aggregateBytes;
                                 lastReportTick = nowTick;
                             }
 
@@ -399,11 +411,14 @@ internal static class ShellPhoneAccess
                     if (!finished)
                         throw new TimeoutException($"Windows не завершила передачу файла за {timeoutSeconds} секунд. Проверьте, что iPhone разблокирован и не отключён.");
 
+                    Directory.CreateDirectory(file.TargetDirectory);
                     string finalPath = file.FinalPath;
                     if (File.Exists(finalPath))
-                        finalPath = GetUniquePath(destination, file.Name, reservedPaths);
+                        finalPath = GetUniquePath(file.TargetDirectory, file.Name, reservedPaths);
 
+                    long actualLength = new FileInfo(tempPath).Length;
                     File.Move(tempPath, finalPath);
+                    completedBytes += actualLength;
                     copied++;
                     progress.Report(new CopyProgress(
                         $"Скопировано {copied} из {total}: {file.Name}",
@@ -432,7 +447,7 @@ internal static class ShellPhoneAccess
         finally { GC.KeepAlive(shell); }
     }
 
-    private static void CollectFiles(dynamic sourceFolder, string destination,
+    private static void CollectFiles(dynamic sourceFolder, string targetDirectory,
         List<PendingCopy> pending, HashSet<string> reservedPaths,
         ref int skipped, List<string> errors)
     {
@@ -443,7 +458,8 @@ internal static class ShellPhoneAccess
             if (SafeIsFolder(item)) {
                 try {
                     dynamic childSource = item.GetFolder;
-                    CollectFiles(childSource, destination, pending, reservedPaths, ref skipped, errors);
+                    CollectFiles(childSource, Path.Combine(targetDirectory, name),
+                        pending, reservedPaths, ref skipped, errors);
                 } catch (Exception ex) {
                     skipped++;
                     errors.Add(FormatError(name, ex));
@@ -453,9 +469,9 @@ internal static class ShellPhoneAccess
 
             try {
                 long expected = SafeSize(item);
-                string candidate = Path.Combine(destination, name);
+                string candidate = Path.Combine(targetDirectory, name);
 
-                if (File.Exists(candidate) && expected > 0) {
+                if (File.Exists(candidate) && expected >= 0) {
                     try {
                         if (new FileInfo(candidate).Length == expected) {
                             skipped++;
@@ -466,10 +482,10 @@ internal static class ShellPhoneAccess
                 }
 
                 if (File.Exists(candidate) || reservedPaths.Contains(candidate))
-                    candidate = GetUniquePath(destination, name, reservedPaths);
+                    candidate = GetUniquePath(targetDirectory, name, reservedPaths);
 
                 reservedPaths.Add(candidate);
-                pending.Add(new PendingCopy(name, candidate, expected, item));
+                pending.Add(new PendingCopy(name, targetDirectory, candidate, expected, item));
             } catch (Exception ex) {
                 skipped++;
                 errors.Add(FormatError(name, ex));
