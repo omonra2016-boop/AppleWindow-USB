@@ -86,7 +86,7 @@ internal sealed class MainForm : Form
                 : "iPhone не найден или DCIM недоступна. " + WpdPhoneAccess.LastScanDiagnostics;
         }
         catch (Exception ex) {
-            status.Text = "Не удалось обратиться к iPhone: " + ex.Message;
+            status.Text = "Не удалось обратиться к iPhone: " + ex.GetType().Name + " [0x" + ex.HResult.ToString("X8") + "] " + ex.Message;
         }
         finally {
             scanButton.Enabled = true;
@@ -117,7 +117,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex) {
             progress.Style = ProgressBarStyle.Blocks;
-            status.Text = "Ошибка копирования: " + ex.Message;
+            status.Text = "Ошибка копирования: " + ex.GetType().Name + " [0x" + ex.HResult.ToString("X8") + "] " + ex.Message;
         }
         finally {
             scanButton.Enabled = chooseButton.Enabled = true;
