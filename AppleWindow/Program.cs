@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "AppleWindow 0.1.9";
+        Text = "AppleWindow 0.1.10";
         Width = 760;
         Height = 290;
         MinimumSize = new Size(640, 250);
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(22), WrapContents = false, AutoScroll = true
         };
         var title = new Label {
-            Text = "AppleWindow 0.1.9  |  перенос фото и видео с iPhone",
+            Text = "AppleWindow 0.1.10  |  перенос фото и видео с iPhone",
             AutoSize = true, Font = new Font("Segoe UI Semibold", 15),
             Margin = new Padding(0, 0, 0, 18)
         };
@@ -357,6 +357,7 @@ internal static class ShellPhoneAccess
                         ? Math.Clamp(120L + file.Expected / (1024L * 1024L), 120L, 1800L)
                         : 300L;
                     DateTime deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+                    DateTime lastProgressAt = DateTime.UtcNow;
                     long lastLength = -1;
                     var transferClock = Stopwatch.StartNew();
                     int stableChecks = 0;
@@ -370,6 +371,7 @@ internal static class ShellPhoneAccess
                             if (file.Expected > 0 && length > file.Expected)
                                 throw new IOException($"Получен файл большего размера, чем ожидалось: {length} вместо {file.Expected} байт.");
 
+                            if (length > lastLength) lastProgressAt = DateTime.UtcNow;
                             if (file.Expected > 0)
                                 stableChecks = length == file.Expected ? stableChecks + 1 : 0;
                             else
@@ -406,6 +408,9 @@ internal static class ShellPhoneAccess
                                 break;
                             }
                         }
+
+                        if (DateTime.UtcNow - lastProgressAt > TimeSpan.FromSeconds(120))
+                            throw new TimeoutException("Передача не продвигается больше 2 минут. Файл не появился или его размер перестал увеличиваться. Проверьте подключение и разблокировку iPhone.");
 
                         Thread.Sleep(250);
                     }
