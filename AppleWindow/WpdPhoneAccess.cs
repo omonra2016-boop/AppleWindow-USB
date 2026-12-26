@@ -103,13 +103,16 @@ internal static class WpdPhoneAccess
         var manager = new PortableDeviceManager();
         manager.RefreshDeviceList();
 
-        string[] ids = new string[1];
-        uint count = 1;
-        manager.GetDevices(ref ids[0], ref count);
+        // First call must use a null device-ID buffer and a zero count.
+        // A one-element buffer only returns one device, which can hide the iPhone
+        // when another WPD device (for example, a card reader) is connected.
+        string firstDeviceId = null!;
+        uint count = 0;
+        manager.GetDevices(ref firstDeviceId, ref count);
         if (count == 0)
             throw new IOException("WPD не обнаружил подключённых портативных устройств. Разблокируйте iPhone и проверьте кабель.");
 
-        ids = new string[count];
+        string[] ids = new string[checked((int)count)];
         manager.GetDevices(ref ids[0], ref count);
 
         var candidates = new List<string>();
