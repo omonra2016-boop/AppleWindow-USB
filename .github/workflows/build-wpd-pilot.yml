@@ -62,7 +62,7 @@ jobs:
           Remove-Item $ilFile -Force
 
       - name: Generate high-contrast application icon
-        shell: pwsh
+        shell: powershell
         run: ./assets/Build-AppleWindowIcon.ps1
 
       - name: Publish WPD pilot
