@@ -392,7 +392,10 @@ internal static class WpdPhoneAccess
                 string safeName = Sanitize(item.Name);
                 if (item.IsFolder)
                 {
-                    CollectFiles(item.Id, Path.Combine(targetDirectory, safeName), pending, reserved, errors, depth + 1);
+                    // Flatten the iPhone's virtual camera-roll folders: copy every media file
+                    // directly into the user's chosen destination instead of reproducing names
+                    // such as "o18" or "100APPLE". Duplicate filenames receive a suffix below.
+                    CollectFiles(item.Id, targetDirectory, pending, reserved, errors, depth + 1);
                     continue;
                 }
 
