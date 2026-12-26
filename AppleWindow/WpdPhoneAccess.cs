@@ -265,8 +265,22 @@ internal static class WpdPhoneAccess
         long totalBytes = pending.Sum(x => Math.Max(0, x.ExpectedSize));
         long completedBytes = 0;
         var clock = Stopwatch.StartNew();
-        string stagingRoot = Path.Combine(root, ".AppleWindow-WPD-Transfer");
+        // Временные данные не должны засорять выбранную пользователем папку.
+        // Рабочая сессия хранится в системном TEMP и удаляется после успешной передачи.
+        string stagingParent = Path.Combine(Path.GetTempPath(), "AppleWindow", "WPD");
+        Directory.CreateDirectory(stagingParent);
+        string stagingRoot = Path.Combine(stagingParent, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingRoot);
+
+        // Удаляем только старый пустой каталог предыдущих версий.
+        string legacyStagingRoot = Path.Combine(root, ".AppleWindow-WPD-Transfer");
+        try {
+            if (Directory.Exists(legacyStagingRoot) &&
+                !Directory.EnumerateFileSystemEntries(legacyStagingRoot).Any())
+                Directory.Delete(legacyStagingRoot);
+        } catch { }
+
+        bool retainedFailures = false;
 
         for (int i = 0; i < pending.Count; i++)
         {
@@ -332,13 +346,30 @@ internal static class WpdPhoneAccess
             }
             catch (Exception ex)
             {
-                errors.Add(file.Name + ": " + ex.Message + (File.Exists(tempPath) ? " Временный файл: " + tempPath : ""));
+                string? retainedPath = null;
                 if (File.Exists(tempPath))
                 {
                     string retained = Path.ChangeExtension(tempPath, ".failed");
-                    try { File.Move(tempPath, retained, true); } catch { }
+                    try {
+                        File.Move(tempPath, retained, true);
+                        retainedPath = retained;
+                        retainedFailures = true;
+                    } catch { }
                 }
+                errors.Add(file.Name + ": " + ex.Message +
+                    (retainedPath is not null ? " Временный файл сохранён для диагностики: " + retainedPath : ""));
             }
+        }
+
+        // Успешная сессия удаляется целиком. При ошибках сохраняем только .failed
+        // в системном TEMP, чтобы их можно было изучить, не засоряя папку назначения.
+        if (!retainedFailures) {
+            try { if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true); } catch { }
+            try {
+                if (Directory.Exists(stagingParent) &&
+                    !Directory.EnumerateFileSystemEntries(stagingParent).Any())
+                    Directory.Delete(stagingParent);
+            } catch { }
         }
 
         progress.Report(new CopyProgress($"Передача WPD завершена: {copied} файлов.", 100));
