@@ -30,6 +30,37 @@ jobs:
           & $tlbimp "$env:WINDIR\System32\PortableDeviceTypes.dll" /out:AppleWindow\Interop.PortableDeviceTypesLib.dll /namespace:PortableDeviceTypesLib /machine:Agnostic
           if ($LASTEXITCODE -ne 0) { throw "Failed to import PortableDeviceTypes.dll" }
 
+      - name: Fix WPD device-array COM marshalling
+        shell: pwsh
+        run: |
+          $roots = @(
+            "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319",
+            "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows",
+            "$env:ProgramFiles\Microsoft Visual Studio"
+          )
+          $ildasm = $null
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              $found = Get-ChildItem $root -Filter ildasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($found) { $ildasm = $found.FullName; break }
+            }
+          }
+          $ilasm = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\ilasm.exe"
+          if (!$ildasm -or !(Test-Path $ilasm)) { throw "ildasm.exe or ilasm.exe was not found on the Windows runner." }
+          $assembly = "AppleWindow\Interop.PortableDeviceApiLib.dll"
+          $ilFile = "AppleWindow\Interop.PortableDeviceApiLib.il"
+          & $ildasm $assembly /text /nobar "/out=$ilFile"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to disassemble PortableDeviceApi interop assembly." }
+          $il = Get-Content $ilFile -Raw
+          $pattern = 'string&\s+marshal\(\s*lpwstr\s*\)\s+pPnPDeviceIDs'
+          $matches = [regex]::Matches($il, $pattern)
+          if ($matches.Count -lt 1) { throw "Expected GetDevices/GetPrivateDevices ref-string signatures were not found in interop IL." }
+          $il = [regex]::Replace($il, $pattern, 'string[] marshal( lpwstr[]) pPnPDeviceIDs')
+          Set-Content -Path $ilFile -Value $il -NoNewline
+          & $ilasm $ilFile /dll "/output=$assembly"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to reassemble patched PortableDeviceApi interop assembly." }
+          Remove-Item $ilFile -Force
+
       - name: Publish WPD pilot
         run: dotnet publish AppleWindow/AppleWindow.csproj -c Release -r win-x64 --self-contained true -o publish
 
@@ -45,6 +76,6 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: AppleWindow-WPD-Pilot-0.2.4
-          path: dist/AppleWindow-WPD-Pilot-Setup-0.2.4.exe
+          name: AppleWindow-WPD-Pilot-0.2.5
+          path: dist/AppleWindow-WPD-Pilot-Setup-0.2.5.exe
           if-no-files-found: error
