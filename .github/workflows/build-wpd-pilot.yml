@@ -1,4 +1,4 @@
-# Build workflow for AppleWindow 0.2.7 with the uploaded dark icon.
+# Build workflow for AppleWindow 0.2.8 with the uploaded dark icon.
 name: Build AppleWindow WPD pilot
 
 on:
@@ -77,6 +77,6 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: AppleWindow-0.2.7
-          path: dist/AppleWindow-Setup-0.2.7.exe
+          name: AppleWindow-0.2.8
+          path: dist/AppleWindow-Setup-0.2.8.exe
           if-no-files-found: error
