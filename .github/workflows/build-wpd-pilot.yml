@@ -1,3 +1,4 @@
+# Build workflow for AppleWindow 0.2.7 with the uploaded dark icon.
 name: Build AppleWindow WPD pilot
 
 on:
