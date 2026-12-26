@@ -256,8 +256,13 @@ internal static class WpdPhoneAccess
         string root = Path.GetFullPath(destination);
         foreach (var source in sources)
         {
-            string rootName = source.Name.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "iPhone";
-            string targetRoot = Path.Combine(root, "iPhone", Sanitize(rootName));
+            string rootName = source.Name.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+            // Internal Storage is a virtual WPD container, not a real folder to reproduce.
+            // Copy its real child folders directly into the user's chosen destination.
+            // Keep the meaningful DCIM folder name when WPD exposes DCIM directly.
+            string targetRoot = rootName.Equals("Internal Storage", StringComparison.OrdinalIgnoreCase)
+                ? root
+                : Path.Combine(root, Sanitize(string.IsNullOrWhiteSpace(rootName) ? "DCIM" : rootName));
             CollectFiles((string)source.ShellFolder, targetRoot, pending, reserved, errors, 0);
         }
 
