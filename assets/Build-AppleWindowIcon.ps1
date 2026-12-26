@@ -119,7 +119,8 @@ public static class AppleWindowIconBuilder
 '@
 Add-Type -AssemblyName System.Drawing.Common
 $drawingAssembly = [System.Drawing.Bitmap].Assembly.Location
-Add-Type -TypeDefinition $source -ReferencedAssemblies $drawingAssembly
+$primitivesAssembly = [System.Drawing.Color].Assembly.Location
+Add-Type -TypeDefinition $source -ReferencedAssemblies @($drawingAssembly, $primitivesAssembly)
 New-Item -ItemType Directory -Force -Path "assets" | Out-Null
 [AppleWindowIconBuilder]::Build((Join-Path (Get-Location) "assets\AppleWindow.ico"))
 Write-Host "Generated high-contrast AppleWindow.ico"
