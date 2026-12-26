@@ -1,5 +1,5 @@
 #define AppName "AppleWindow"
-#define AppVersion "0.2.7"
+#define AppVersion "0.2.8"
 #define AppPublisher "AppleWindow"
 
 [Setup]
@@ -10,7 +10,7 @@ AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Programs\AppleWindow
 DefaultGroupName=AppleWindow
 OutputDir=..\dist
-OutputBaseFilename=AppleWindow-Setup-0.2.7
+OutputBaseFilename=AppleWindow-Setup-0.2.8
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -21,13 +21,14 @@ UninstallDisplayIcon={app}\AppleWindow.exe
 
 [Files]
 Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\assets\AppleWindow.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные значки:"
 
 [Icons]
-Name: "{group}\AppleWindow"; Filename: "{app}\AppleWindow.exe"; IconFilename: "{app}\AppleWindow.exe"
-Name: "{autodesktop}\AppleWindow"; Filename: "{app}\AppleWindow.exe"; IconFilename: "{app}\AppleWindow.exe"; Tasks: desktopicon
+Name: "{group}\AppleWindow"; Filename: "{app}\AppleWindow.exe"; IconFilename: "{app}\AppleWindow.ico"
+Name: "{autodesktop}\AppleWindow"; Filename: "{app}\AppleWindow.exe"; IconFilename: "{app}\AppleWindow.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\AppleWindow.exe"; Description: "Запустить AppleWindow"; Flags: postinstall nowait skipifsilent
