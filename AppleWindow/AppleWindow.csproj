@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>AppleWindow</AssemblyName>
     <RootNamespace>AppleWindow</RootNamespace>
+    <ApplicationIcon>..\assets\AppleWindow.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Interop.PortableDeviceApiLib">
