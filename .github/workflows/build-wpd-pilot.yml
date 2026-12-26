@@ -1,4 +1,5 @@
 # Build workflow for AppleWindow 0.2.8 with the uploaded dark icon.
+# Artifact filename matches installer output version.
 name: Build AppleWindow WPD pilot
 
 on:
