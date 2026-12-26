@@ -1,4 +1,4 @@
-#define AppName "AppleWindow WPD Pilot"
+#define AppName "AppleWindow"
 #define AppVersion "0.2.5"
 #define AppPublisher "AppleWindow"
 
@@ -8,7 +8,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Programs\AppleWindow-WPD-Pilot
-DefaultGroupName=AppleWindow WPD Pilot
+DefaultGroupName=AppleWindow
 OutputDir=..\dist
 OutputBaseFilename=AppleWindow-WPD-Pilot-Setup-0.2.5
 Compression=lzma
